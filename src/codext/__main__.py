@@ -259,8 +259,9 @@ def main():
                                   "randomness, letter frequencies, ...)", **kw)
     crack = sparsers.add_parser("crack", help="recover the key of a keyed cipher from the input (ciphertext only)",
                                 **kw)
-    crack.add_argument("cipher", help="cipher to be cracked (e.g. vigenere, beaufort, gronsfeld, vernam, columnar), or "
-                                      "any codec\nwhose encodings tried by the guess mode are ranked (e.g. railfence)")
+    crack.add_argument("cipher", help="cipher to be cracked (e.g. vigenere, beaufort, gronsfeld, vernam, columnar, "
+                                      "affine), or any codec\nwhose encodings tried by the guess mode are ranked (e.g. "
+                                      "railfence)")
     crack.add_argument("-k", "--max-key-length", type=int, metavar="INT",
                        help="maximum key length (default: 20 letters for vigenere, beaufort and gronsfeld,\n 32 "
                             "characters for vernam, 7 columns for columnar)")
@@ -429,9 +430,10 @@ def main():
                 s = "[+] %.5f: %s" % (i[0], e)
                 print(s if len(s) <= 80 else s[:77] + "...")
     except Exception as e:
-        raise e
-        m = str(e)
-        print("codext: " + m[0].lower() + m[1:])
+        # report the error without a traceback (e.g. an unknown encoding), with a non-zero exit code
+        m = str(e).strip("'\"") or type(e).__name__
+        print("codext: " + m[0].lower() + m[1:], file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

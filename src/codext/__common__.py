@@ -173,6 +173,9 @@ def add(ename, encode=None, decode=None, pattern=None, text=True, add_to_codecs=
                            (characters, read from and written to bytes as UTF-8), or a function giving it from the
                            encoding name ; by default, depending on the category
     :param encoded:       kind of the encoded side, as for plain
+    :param crack:         function recovering the key of a cipher for codext.crack, taking the ciphertext, a maximum
+                           key length (or None) and a deadline (a value of time.perf_counter, or None) and yielding the
+                           encodings (with their keys) to be tried, from the most likely one (e.g. "affine-?l?u?s-5,8")
     """
     remove(ename)
     if encode:
@@ -185,6 +188,8 @@ def add(ename, encode=None, decode=None, pattern=None, text=True, add_to_codecs=
         _set_exc(f"{exc_name(ename)}DecodeError")  # create the custom decode exception as a builtin
     if not encode and not decode:
         raise ValueError("At least one en/decoding function must be defined")
+    if kwargs.get('crack') is not None and not callable(kwargs['crack']):
+        raise ValueError("Bad 'crack' function")
     for exc in kwargs.get('extra_exceptions', []):
         _set_exc(exc)  # create additional custom exceptions as builtins
     glob = currentframe().f_back.f_globals
@@ -300,9 +305,12 @@ def add(ename, encode=None, decode=None, pattern=None, text=True, add_to_codecs=
         ci.parameters['examples'] = kwargs.get('examples', glob.get('__examples__'))
         ci.parameters['guess'] = kwargs.get('guess', glob.get('__guess__', [ename])) or []
         ci.parameters['module'] = kwargs.get('module', glob.get('__name__'))
+        ci.parameters['crack'] = kwargs.get('crack')
         ci.parameters.setdefault("scoring", {})
+        # NB: "reversible" means that guessing only considers the decoding of an input that the encoding gives back (i.e.
+        #  an input that this encoding can produce, e.g. not a mixed-case input for uppercase)
         for attr in ["bonus_func", "entropy", "expansion_factor", "len_charset", "len_multiple", "penalty",
-                     "printables_rate", "padding_char", "transitive"]:
+                     "printables_rate", "padding_char", "reversible", "transitive"]:
             a = kwargs.pop(attr, None)
             if a is not None:
                 ci.parameters['scoring'][attr] = a
@@ -368,6 +376,9 @@ def add_map(ename, encmap, repl_char="?", sep="", ignore_case=None, no_error=Fal
     :param add_to_codecs: also add the search function to the native registry
                            NB: this will make the codec available in the built-in open(...) but will make it impossible
                                 to remove the codec later
+    :param crack:         function recovering the key of a cipher for codext.crack, taking the ciphertext, a maximum
+                           key length (or None) and a deadline (a value of time.perf_counter, or None) and yielding the
+                           encodings (with their keys) to be tried, from the most likely one (e.g. "affine-?l?u?s-5,8")
     """
     outype, preprocess = outype or intype, kwargs.pop('preprocess', None)
     if ignore_case not in [None, "encode", "decode", "both"]:

@@ -315,15 +315,62 @@ class TestCommon(TestCase):
         # names with a change of case after an uppercase first letter (e.g. "JavaScript") are not concerned
         self.assertGreater(_textness("I wrote this tool in JavaScript for the web"), .8)
 
+    def test_rank_short_texts(self):
+        from codext.text import _textness
+        # the bigrams of a few words can be matched by a wrong substitution (e.g. a shift of the Atbash of a text), while
+        #  its trigrams are rare ; a single word is also checked for being clean, and the braces of a flag split words
+        self.assertGreater(_textness("Hello World"), _textness("Ileeb Tbyem") + .3)
+        self.assertLess(_textness("Ileeb Tbyem"), .5)
+        self.assertLess(_textness("OU@NA@]C@RIeHReL@RXG"), .5)
+        for s in ["flag{atbash_is_easy}", "The quick brown fox jumps over the lazy dog", "Bonjour le monde"]:
+            self.assertGreater(_textness(s), .5)
+        # hence the Atbash of these is guessed at the first layer, without restricting the codecs
+        for s in ["Hello World", "flag{atbash_is_easy}", "The quick brown fox jumps over the lazy dog, said the flag."]:
+            enc = codext.encode(s, "atbash")
+            self.assertEqual(codext.guess(enc, codext.stopfunc.text_strict, max_depth=1), {("atbash", ): s})
+
+    def test_rank_flags(self):
+        from codext.text import _flag, _textness
+        # a flag, whose words are few and often in leetspeak, is rated as a text from its shape
+        for s in ["demo{z1gzag_f3nce}", "CTF{th1s_1s_4_t3st}", "picoCTF{b4s364_1s_n0t_3ncrypt10n}", "flag{x_y}"]:
+            self.assertTrue(_flag(s))
+            self.assertGreaterEqual(_textness(s), .6)
+        # not as a whole string, a hash between braces, a one-letter prefix or a substituted usual prefix
+        # (nor with inconsistently cased words, as from a wrong key over lowercase and uppercase letters)
+        for s in ["r{outheovp_3r}e1vc", "e}demo{z1gzag_f3nc", "ab{c4f8e9d1b2}", "x{abc}", "synt{ngonfu_vf_rnfl}",
+                  "OHdp{JaafwH_vuJvr3O}", "Yjtp{RUUbej_nwRnX3Y}",
+                  "PGS{gu1f_1f_4_g3fg}", "flag{5f4dcc3b5aa765d61d8327deb882cf99}", "not a flag"]:
+            self.assertFalse(_flag(s))
+        # hence a rail fence of a flag is guessed without restricting the codecs, with the text and flag checks
+        enc = "d{zfeeozga_3c}m1gn"
+        for f in [codext.stopfunc.text_strict, codext.stopfunc.flag]:
+            self.assertEqual(codext.guess(enc, f, max_depth=1), {("railfence-3", ): "demo{z1gzag_f3nce}"})
+        # while a ROT13 of a flag is not taken for a flag before being decoded
+        enc = codext.encode(codext.encode("flag{atbash_is_easy}", "rot-13"), "base64")
+        self.assertEqual(codext.guess(enc, codext.stopfunc.text_strict, max_depth=2),
+                         {("base64", "rot-13"): "flag{atbash_is_easy}"})
+        self.assertEqual(codext.guess(""), {})
+
+    def test_rank_reversible(self):
+        cases = lambda s: [e for _, e in codext.rank(s) if e in ["capitalize", "lowercase", "title", "uppercase"]]
+        # a mixed-case input cannot come from uppercase or lowercase, hence these are not ranked (unlike swapcase)
+        self.assertEqual(cases("HeLLo WorLD"), [])
+        self.assertIn("swapcase", [e for _, e in codext.rank("HeLLo WorLD")])
+        # while they are for an input that they can produce
+        self.assertEqual(cases("HELLO WORLD"), ["uppercase"])
+        self.assertEqual(cases("hello world"), ["lowercase"])
+        self.assertEqual(sorted(cases("Hello World")), ["title"])
+        self.assertEqual(sorted(cases("Hello world")), ["capitalize"])
+    
     def test_rank_letter_frequency(self):
         from codext.text import _letter_frequency, _textness
-        # a short text whose wrong shift holds more common bigrams than itself (hence a greater textness), and a wrong
-        #  substitution whose output holds as many: the letter frequency, relative to the shifts of the output and of
-        #  the input, tells the text from them, and the right shift is guessed
+        # a short text whose wrong shift holds more common bigrams than itself (but rarer trigrams, hence a slightly
+        #  lower textness), and a wrong substitution whose output holds as many bigrams: the letter frequency, relative to the
+        #  shifts of the output and of the input, tells the text from them, and the right shift is guessed
         STR, ENC = "Sample text for a Caesar Cipher.", "Dlxawp epie qzc l Nlpdlc Ntaspc."
         wrong1, wrong2 = codext.decode(ENC, "rot-15"), codext.decode(ENC, "alternative-rot-11")
-        self.assertGreater(_textness(wrong1), _textness(STR))
-        self.assertEqual(_textness(wrong2), _textness(STR))
+        self.assertGreater(_textness(wrong1), _textness(STR) - .05)
+        self.assertLessEqual(_textness(wrong2), _textness(STR))
         self.assertEqual(_letter_frequency(STR, ENC), 1.)
         self.assertLess(_letter_frequency(wrong1, ENC), .7)
         self.assertLess(_letter_frequency(wrong2, ENC), 1.)
@@ -488,6 +535,38 @@ class TestCommon(TestCase):
         self.assertRaises(ValueError, codext.crack, ct, "unguessable")
         codext.remove("unguessable_codec")
     
+    def test_crack_function(self):
+        txt = "It was a bright cold day in April and the clocks were striking thirteen"
+        # the affine cipher recovers its alphabet and its parameters
+        for enc, t in [("affine-?l?u?s-5,8", txt), ("affine-?l-7,3", txt.lower()), ("affine-?u-3,1", txt.upper()),
+                       ("affine-?l?u-11,30", txt)]:
+            self.assertEqual(codext.crack(codext.encode(t, enc), "affine")[0][1:], (enc, t))
+        # the codecs with a crack function
+        for c in ["affine", "beaufort", "columnar", "gronsfeld", "vernam", "vigenere"]:
+            self.assertIn(c, codext.crackable())
+        # a crack function given to add, yielding the encodings to be tried, is used by crack
+        calls = []
+        def crack(text, max_key_length=None, deadline=None):
+            calls.append((text, max_key_length, deadline is None))
+            yield from ["rot-1", "rot-2", "rot-3"]
+        codext.add("my_cipher", lambda x, e="strict": (x, len(x)), lambda x, e="strict": (x, len(x)), "^my-cipher$",
+                   crack=crack)
+        self.assertEqual(codext.crack("Wkh vhfuhw phvvdjh", "my-cipher", max_key_length=4)[0][1:],
+                         ("rot-3", "The secret message"))
+        self.assertEqual(calls, [("Wkh vhfuhw phvvdjh", 4, True)])
+        self.assertIn("my_cipher", codext.crackable())
+        codext.remove("my_cipher")
+        self.assertRaises(ValueError, codext.add, "bad_cipher", lambda x, e="strict": (x, len(x)), crack="not callable")
+        # a flag whose braces, underscores and digits were left as is by affine over letters (errors="leave")
+        for f, enc in [("flag{atbash_is_easy}", "affine-?l-3,7"), ("HTB{W3LC0ME_T0_TH3_J0URN3Y}", "affine-?u-5,2"),
+                       ("CTF{th1s_1s_4_t3st}", "affine-?l?u?s-5,8")]:
+            self.assertEqual(codext.crack(codext.encode(f, enc, "leave"), "affine")[0][1:], (enc, f))
+        # a flag with an unusual prefix is among the first results, and first with a pattern in the window
+        from codext.gui import crack_layer
+        ct = "xcqa{ihhwvc_spisg3x}"
+        self.assertIn(("affine-?l-5,8", "demo{affine_crack3d}"), [r[1:] for r in codext.crack(ct, "affine", 5)])
+        self.assertEqual(crack_layer(ct, ["affine"], 3, pattern="^demo")[2][0][1], "affine-?l-5,8")
+    
     def test_compose_chains(self):
         from codext.compose import report
         self.assertEqual([q['name'] for q in codext.compose.questions],
@@ -634,6 +713,22 @@ class TestCommon(TestCase):
         self.assertEqual(cli("caf\u00e9".encode(), "encode", "reverse"), "\u00e9fac".encode())
         self.assertEqual(cli(b"test", "encode", "base100"), codext.encode(b"test", "base100"))
     
+    def test_main_errors(self):
+        import os, subprocess
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        env = {**os.environ, 'PYTHONPATH': src + os.pathsep + os.environ.get('PYTHONPATH', "")}
+        cli = lambda inp, *args: subprocess.run([sys.executable, "-m", "codext"] + list(args), input=inp, env=env,
+                                                capture_output=True)
+        # an error is reported without a traceback, with a non-zero exit code
+        r = cli(b"test", "guess", "d{zfeeozga_3c}m1gn")
+        self.assertEqual((r.returncode, r.stderr.strip()), (1, b"codext: unknown encoding: d{zfeeozga_3c}m1gn"))
+        # an empty input cannot be guessed
+        r = cli(b"", "guess")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, b"Could not decode :-("))
+        # a rail fence of a flag is guessed with the default stop function
+        r = cli(b"d{zfeeozga_3c}m1gn", "guess")
+        self.assertEqual(r.stdout.splitlines(), [b"Codecs: railfence-3", b"demo{z1gzag_f3nce}"])
+    
     def test_main_analyze_crack(self):
         import os, subprocess, tempfile
         src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
@@ -648,3 +743,222 @@ class TestCommon(TestCase):
             self.assertIn(b"skip-3", cli(b"SpTtmexale", "-o", fn, "crack", "skip"))
             with open(fn) as f:
                 self.assertEqual(f.read(), "SampleText")
+    
+    def test_guess_layers(self):
+        from codext.guess import stopfunc
+        STR = "This is a secret message, keep it safe."
+        enc = codext.encode(codext.encode(codext.encode(STR, "rot-13"), "base64"), "hex")
+        # fixed layers are decoded whatever their scores, the others being guessed, possibly among their own lists
+        for layers in [["hex"], [None, "base64"], ["hex", None, "rot-13"], ["hex", ["base"], None]]:
+            r = codext.guess(enc, stopfunc.text_strict, max_depth=3, layers=layers, timeout=30)
+            self.assertIn(STR, r.values())
+            for k in r.keys():
+                for i, l in enumerate(layers):
+                    if isinstance(l, str):
+                        self.assertEqual(k[i], l)
+        # a fixed layer that cannot decode its input gives nothing
+        self.assertEqual(codext.guess(enc, stopfunc.text_strict, max_depth=2, layers=[None, "morse"]), {})
+        # the solutions are only searched once every fixed layer is decoded, the next layers being optional
+        b64 = codext.encode(STR, "base64")
+        self.assertEqual(codext.guess(b64, stopfunc.text_strict, layers=["base64", None]), {("base64", ): STR})
+        self.assertEqual(codext.guess(b64, stopfunc.text_strict, max_depth=1, layers=["base64"]), {("base64", ): STR})
+        r = codext.guess(codext.encode(b64, "rot-13"), stopfunc.text_strict, max_depth=1, layers=[None, "base64"])
+        self.assertEqual(r, {("rot-13", "base64"): STR})
+        self.assertRaises(LookupError, codext.guess, enc, layers=["does-not-exist"])
+        self.assertRaises(ValueError, codext.guess, enc, layers=[1])
+
+    def test_gui_layers(self):
+        from codext.gui import apply_layers, load_settings, parse_layers, run_guess, save_settings, GUESS_LAYER
+        self.assertEqual(parse_layers([GUESS_LAYER, " base64 ", "", "rot-13"]), [None, "base64", None, "rot-13"])
+        self.assertRaises(ValueError, parse_layers, ["base64", "does-not-exist"])
+        # encoding applies the layers in reverse order, so that decoding with the same layers gives the text back
+        chain, out = apply_layers("Hello World", ["base64", "rot-13"], True)
+        self.assertEqual(chain, ("rot-13", "base64"))
+        self.assertEqual(out, codext.encode(codext.encode("Hello World", "rot-13"), "base64"))
+        self.assertEqual(apply_layers(out + "\n", ["base64", "rot-13"]), (("base64", "rot-13"), "Hello World"))
+        self.assertEqual(apply_layers(b"68656c6c6f", ["hex"])[1], b"hello")
+        self.assertRaises(ValueError, apply_layers, "Hello", [None, "base64"])
+        self.assertRaises(ValueError, apply_layers, "Hello", [])
+        self.assertRaises(ValueError, apply_layers, "not hex", ["hex"])
+        # characters not handled by the codec are left as is, and reported
+        left = []
+        self.assertEqual(apply_layers("xcqa{ihhwvc_spisg3x}", ["affine-?l-5,8"], left=left)[1], "demo{affine_crack3d}")
+        self.assertEqual(left, ["affine-?l-5,8"])
+        self.assertEqual(apply_layers("demo{affine_crack3d}", ["affine-?l-5,8"], True)[1], "xcqa{ihhwvc_spisg3x}")
+        # guessing with some layers fixed
+        enc = apply_layers("This is a secret message, keep it safe.", ["hex", "base64", "rot-13"], True)[1]
+        r = run_guess(enc, max_depth=3, layers=["hex", None, "rot-13"], timeout=30)
+        self.assertEqual(r[0], (("hex", "base64", "rot-13"), "This is a secret message, keep it safe."))
+        # the layers are saved, as strings
+        import os, tempfile
+        tmp = os.path.join(tempfile.mkdtemp(), "settings.json")
+        save_settings({'layers': ["hex", "", 3]}, tmp)
+        self.assertEqual(load_settings(tmp)['layers'], ["hex", "", ""])
+
+    def test_gui_filter_codecs(self):
+        from codext.gui import filter_codecs, GUESS_LAYER
+        names = ["braille", "progressive-rot", "railfence", "rot", "rotate", "xor"]
+        # the names starting with the typed text (case-insensitive), the name equal to it first, then, from 3
+        #  characters or several words, the names holding every word of it
+        self.assertEqual(filter_codecs("r", names), [GUESS_LAYER, "railfence", "rot", "rotate"])
+        self.assertEqual(filter_codecs("Ro", names), [GUESS_LAYER, "rot", "rotate"])
+        self.assertEqual(filter_codecs("rail", names), [GUESS_LAYER, "railfence", "braille"])
+        self.assertEqual(filter_codecs("fence", names), [GUESS_LAYER, "railfence"])
+        self.assertEqual(filter_codecs("ROT prog", names), [GUESS_LAYER, "progressive-rot"])
+        self.assertEqual(filter_codecs("rot", names), [GUESS_LAYER, "rot", "rotate", "progressive-rot"])
+        self.assertTrue(all(n.startswith("c") for n in filter_codecs("c")[1:]))
+        # a name typed with its parameters is searched without them
+        self.assertEqual(filter_codecs("xor-42", names), [GUESS_LAYER, "xor"])
+        # all the names otherwise
+        for t in ["", GUESS_LAYER, "zzz", None]:
+            self.assertEqual(filter_codecs(t, names), [GUESS_LAYER] + names)
+        self.assertIn("railfence", filter_codecs("fence"))
+    
+    def test_gui_rank_layer(self):
+        from codext.gui import codec_selection, rank_layer
+        enc = codext.encode(codext.encode("Hello World, this is a test", "rot-13"), "base64")
+        # the first layer not set is ranked, once the input is decoded with the layers set before it
+        k, chain, r = rank_layer(enc, [None])
+        self.assertEqual((k, chain, r[0][1:]), (0, (), ("base64", codext.encode("Hello World, this is a test",
+                                                                                 "rot-13"))))
+        # among the codecs selected in the window (e.g. by a pattern of their names)
+        include = codec_selection(None, "^(rot|atbash)$")[0]
+        k, chain, r = rank_layer(enc + "\n", ["base64", None, "hex"], include=include)
+        self.assertEqual((k, chain, r[0][1:]), (1, ("base64", ), ("rot-13", "Hello World, this is a test")))
+        self.assertTrue(all(r[i][0] >= r[i+1][0] for i in range(len(r) - 1)))
+        self.assertTrue(all(e.startswith("rot-") or e == "atbash" for _, e, _ in r))
+        # with every layer set, the next one is ranked
+        k, chain, r = rank_layer(enc, ["base64"], limit=3)
+        self.assertEqual((k, chain, len(r), r[0][1]), (1, ("base64", ), 3, "rot-13"))
+        self.assertEqual(rank_layer(b"", [None]), (0, (), []))
+        self.assertRaises(ValueError, rank_layer, enc, ["base32", None])
+    
+    def test_gui_crack_layer(self):
+        from codext.gui import crack_layer, crack_target
+        txt = "It was a bright cold day in April and the clocks were striking thirteen"
+        enc = codext.encode(codext.encode(txt, "affine-?l?u?s-5,8"), "base64")
+        # the first layer set to a cipher without its key is cracked, once decoded with the layers before it
+        self.assertEqual(crack_target(["base64", "affine"]), (1, "affine"))
+        self.assertEqual(crack_target([None, "vigenere-key", "railfence"]), (2, "railfence"))
+        k, chain, r = crack_layer(enc + "\n", ["base64", "affine", None], limit=3)
+        self.assertEqual((k, chain, len(r), r[0][1:]), (1, ("base64", ), 3, ("affine-?l?u?s-5,8", txt)))
+        self.assertTrue(r[0][0] >= r[1][0] >= r[2][0])
+        # a codec that is not a cipher (e.g. base64) or a cipher with its key is not cracked
+        for layers in [["base64"], ["base64", "vigenere-key"], [None], []]:
+            self.assertRaises(ValueError, crack_target, layers)
+        self.assertRaises(ValueError, crack_layer, enc, [None, "affine"])
+        self.assertEqual(crack_layer("", ["affine"]), (0, (), []))
+    
+    def test_gui_helpers(self):
+        import os, tempfile
+        from codext.gui import dropped_items, run_guess, stop_function
+        # dropped text is kept as is, while dropped files (as a Tcl list, possibly as URIs) give their content
+        split = lambda s: s.split()
+        self.assertEqual(dropped_items("SGVsbG8=", split), "SGVsbG8=")
+        self.assertEqual(dropped_items("{unbalanced", lambda s: 1 / 0), "{unbalanced")
+        with tempfile.TemporaryDirectory() as tmp:
+            f1, f2 = os.path.join(tmp, "a.txt"), os.path.join(tmp, "b.txt")
+            for fn, c in [(f1, b"SGVs"), (f2, b"bG8=")]:
+                with open(fn, 'wb') as f:
+                    f.write(c)
+            self.assertEqual(dropped_items(f"{f1} file://{f2}", split), b"SGVsbG8=")
+            self.assertEqual(dropped_items(f"{f1} {tmp}/missing", split), f"{f1} {tmp}/missing")
+        # stop functions, the regex one requiring a valid pattern
+        self.assertIs(stop_function(), codext.stopfunc.text_strict)
+        self.assertTrue(stop_function("regex", r"^Hel")("Hello"))
+        self.assertRaises(ValueError, stop_function, "regex")
+        self.assertRaises(re.error, stop_function, "regex", "(")
+        self.assertRaises(ValueError, stop_function, "does_not_exist")
+        # guessing, from str or bytes, with the trailing newlines stripped
+        enc = codext.encode(codext.encode("Hey! This is a secret message.", "base64"), "base32")
+        self.assertEqual(run_guess(enc + "\n"), [(("base32", "base64"), "Hey! This is a secret message.")])
+        self.assertEqual(run_guess(b(enc), timeout=10), [(("base32", "base64"), "Hey! This is a secret message.")])
+        self.assertEqual(run_guess("SGVsbG8gV29ybGQh", "regex", "World", max_depth=1)[0][1], "Hello World!")
+        self.assertEqual(run_guess("\r\n"), [])
+        # raw outputs, case-insensitive pattern and fallback to a text search without a pattern
+        self.assertEqual(run_guess(b"SGVsbG8gV29ybGQh", "regex", "world", max_depth=1, icase=True, raw=True)[0][1],
+                         b"Hello World!")
+        self.assertFalse(stop_function("regex", "world")("Hello World!"))
+        self.assertTrue(stop_function("regex", "world", True)("Hello World!"))
+        # all the matches rather than the first one
+        self.assertEqual(run_guess("SGVsbG8gV29ybGQh", "regex", "Hello", max_depth=1, find_all=True),
+                         [(("base64", ), "Hello World!"), (("base64-url", ), "Hello World!")])
+        from codext.gui import add_recent, describe_input, effective_stop, load_settings, save_settings, \
+                               DEFAULT_SETTINGS, MAX_RECENT
+        self.assertEqual(effective_stop("regex", " "), ("text_strict", "no pattern, searched for a text"))
+        self.assertEqual(effective_stop("regex", "flag"), ("regex", None))
+        self.assertEqual(effective_stop("text", ""), ("text", None))
+        # one-line summary of the input
+        self.assertEqual(describe_input(""), "")
+        self.assertEqual(describe_input("5d41402abc4b2a76b9719d911017c592"),
+                         "32 characters - hexadecimal alphabet - It has the length of a hash digest (MD4, MD5, NTLM)")
+        self.assertTrue(describe_input(b"\x00" * 10).startswith("10 bytes"))
+        # recent patterns and settings, invalid or missing ones falling back to the defaults
+        self.assertEqual(add_recent(["a", "b"], "b"), ["b", "a"])
+        self.assertEqual(add_recent(["a"], ""), ["a"])
+        self.assertEqual(len(add_recent([str(i) for i in range(MAX_RECENT)], "x")), MAX_RECENT)
+        with tempfile.TemporaryDirectory() as tmp:
+            fn = os.path.join(tmp, "settings.json")
+            self.assertEqual(load_settings(fn), DEFAULT_SETTINGS)
+            save_settings({**DEFAULT_SETTINGS, 'stop': "flag", 'depth': 99, 'timeout': "bad", 'other': 1}, fn)
+            s = load_settings(fn)
+            self.assertEqual((s['stop'], s['depth'], s['timeout']), ("flag", 10, DEFAULT_SETTINGS['timeout']))
+            self.assertNotIn('other', s)
+            save_settings({**DEFAULT_SETTINGS, 'stop': "unknown"}, fn)
+            self.assertEqual(load_settings(fn)['stop'], DEFAULT_SETTINGS['stop'])
+            with open(fn, 'w') as f:
+                f.write("[1, 2]")
+            self.assertEqual(load_settings(fn), DEFAULT_SETTINGS)
+            save_settings(DEFAULT_SETTINGS, os.path.join(tmp, "missing", "settings.json"))
+            save_settings({**DEFAULT_SETTINGS, 'theme': "pink"}, fn)
+            self.assertEqual(load_settings(fn)['theme'], "system")
+            save_settings({**DEFAULT_SETTINGS, 'categories': ["web", "unknown", 1], 'codecs': "^url"}, fn)
+            self.assertEqual((load_settings(fn)['categories'], load_settings(fn)['codecs']), (["web"], "^url"))
+        # mode of the system: macOS setting, GTK_THEME, GNOME color scheme or GTK theme, then KDE color scheme
+        from codext.gui import resolve_theme, system_theme
+        def run(outputs):
+            def _run(cmd):
+                r = outputs.get(cmd[-1], "")
+                if isinstance(r, Exception):
+                    raise r
+                return r
+            return _run
+        none = os.path.join(tempfile.gettempdir(), "does-not-exist", "kdeglobals")
+        self.assertEqual(system_theme(run({'AppleInterfaceStyle': "Dark"}), "darwin"), "dark")
+        self.assertEqual(system_theme(run({}), "darwin"), "light")
+        self.assertEqual(system_theme(run({'AppleInterfaceStyle': OSError()}), "darwin"), "light")
+        self.assertEqual(system_theme(run({}), "linux", {'GTK_THEME': "Adwaita:dark"}, none), "dark")
+        self.assertEqual(system_theme(run({'color-scheme': "'prefer-dark'"}), "linux", {}, none), "dark")
+        self.assertEqual(system_theme(run({'color-scheme': "'prefer-light'", 'gtk-theme': "'Yaru-dark'"}), "linux",
+                                      {}, none), "light")
+        self.assertEqual(system_theme(run({'color-scheme': "'default'", 'gtk-theme': "'Yaru-dark'"}), "linux", {},
+                                      none), "dark")
+        self.assertEqual(system_theme(run({'color-scheme': FileNotFoundError()}), "linux", {}, none), "light")
+        with tempfile.TemporaryDirectory() as tmp:
+            kde = os.path.join(tmp, "kdeglobals")
+            with open(kde, 'w') as f:
+                f.write("[General]\nColorScheme=BreezeDark\n")
+            self.assertEqual(system_theme(run({'color-scheme': FileNotFoundError()}), "linux", {}, kde), "dark")
+        self.assertEqual(resolve_theme("system", lambda: "dark"), "dark")
+        self.assertEqual(resolve_theme("light", lambda: "dark"), "light")
+        self.assertEqual(resolve_theme("unknown", lambda: "dark"), "light")
+        # selection of the codecs by categories and by a pattern of their names
+        from codext.gui import codec_selection, select_codecs
+        self.assertEqual(codec_selection(), (None, len(codext.list_encodings())))
+        self.assertEqual(codec_selection(["web", "common"]),
+                         (["web", "common"], len(codext.list_encodings("web", "common"))))
+        self.assertEqual(codec_selection(["web"], ".*"), (["web"], len(codext.list_encodings("web"))))
+        self.assertEqual(select_codecs(["web"], "^url$"), ["url"])
+        self.assertEqual(codec_selection(["web"], "^url$"), (["url", "url-double"], 1))
+        # a pattern selects the encodings of the matching codecs only (e.g. not those of "base32768" for "^base32$")
+        inc, n = codec_selection(None, "^base32$")
+        self.assertEqual(n, 1)
+        self.assertIn("base32-hex", inc)
+        self.assertNotIn("base32768", inc)
+        self.assertRaises(ValueError, codec_selection, ["web"], "^base")
+        self.assertRaises(re.error, codec_selection, None, "(")
+        enc = codext.encode(codext.encode("Hey! This is a secret message.", "url"), "base64")
+        self.assertEqual(run_guess(enc, "regex", "secret message", max_depth=2,
+                                   include=codec_selection(None, "^(url|base64)$")[0]),
+                         [(("base64", "url"), "Hey! This is a secret message.")])
+        self.assertEqual(run_guess(enc, "regex", "secret message", max_depth=2, include=["web", "common"]), [])

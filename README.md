@@ -108,6 +108,12 @@ $ echo "Test string !" | base91 | base85 | base36 | base58-flickr | unbase -f Te
 Test string !
 ```
 
+## :framed_picture: Usage (graphical tool)
+
+`codext-gui` opens a window where a text or a file can be dropped to be guessed at once, with a cancellable search, recent and suggested patterns, and a light or dark theme following the system (drag-and-drop requires `pip install codext[gui]` ; otherwise, the text can be pasted or opened).
+
+<p align="center"><img src="https://github.com/dhondta/python-codext/raw/main/docs/pages/img/gui.png" alt="Graphical tool" width="70%"/></p>
+
 ## :computer: Usage (CLI)
 
 Listing codecs.
@@ -382,8 +388,8 @@ This category also contains `ascii85`, `adobe`, `[x]btoa`, `zeromq` with the `ba
 #### [Common](https://python-codext.readthedocs.io/en/latest/enc/common.html)
 
 - [X] `a1z26`: keeps words whitespace-separated and uses a custom character separator
-- [X] `cases`: set of case-related encodings (including camel-, kebab-, lower-, pascal-, upper-, snake- and swap-case, slugify, capitalize, title)
-- [X] `dummy`: set of simple encodings (including integer, replace, reverse, word-reverse, substite and strip-spaces)
+- [X] `cases`: set of case-related encodings (including camel-, kebab-, lower-, pascal-, upper-, snake- and swap-case, slugify, capitalize, title, and case to bits)
+- [X] `dummy`: set of simple encodings (including integer, replace, reverse, word-reverse, substite, strip-spaces, tokenize, leftpad and rightpad)
 - [X] `octal`: dummy octal conversion (converts to 3-digits groups)
 - [X] `octal-spaced`: variant of `octal` ; dummy octal conversion, handling whitespace separators
 - [X] `ordinal`: dummy character ordinals conversion (converts to 3-digits groups)
@@ -409,11 +415,14 @@ This category also contains `ascii85`, `adobe`, `[x]btoa`, `zeromq` with the `ba
 - [X] `brainfuck`: well-known esoteric programming language (encoding generates a program printing the text)
 - [X] `church`: Church encoding in the lambda calculus (encoding generates a lambda term of the list of the numerals of the bytes)
 - [X] `cow`: esoteric language made of variations of "moo" (Brainfuck-like, with a register and integer output)
+- [X] `doubling-machine`: toy machine with an accumulator that is doubled, incremented, reset and output (encoding generates a program printing the text)
 - [X] `lolcode`: esoteric language inspired by lolcats (encoding generates a program printing the text), also with lowercase keywords
 - [X] `malbolge`: esoteric language designed to be as difficult to program in as possible (encoding generates a program printing the text)
 - [X] `ook`: Brainfuck derivative for orang-utans (`Ook.`, `Ook?` and `Ook!`), also in its short form
 - [X] `piet`: esoteric language whose programs are images looking like abstract paintings (encoding generates a PNG image of a program printing the text)
 - [X] `pikalang`: Brainfuck derivative using Pikachu's vocabulary
+- [X] `postfix`: tiny calculator in Reverse Polish Notation, also called `rpn` (encoding generates a program printing the text, also with an addition, a subtraction or a multiplication)
+- [X] `tiny-vm`: toy stack machine whose program is written in hexadecimal (encoding generates a program printing the text, also with an addition or a XOR)
 
 #### [Frequency](https://python-codext.readthedocs.io/en/latest/enc/frequency.html)
 

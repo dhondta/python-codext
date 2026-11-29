@@ -12,7 +12,7 @@ from types import FunctionType, ModuleType
 
 from .__common__ import *
 from .__common__ import CODECS_CACHE, CODECS_CATEGORIES, _categories, __guess_lists
-from .text import TEXTNESS_THRESHOLD, TEXTNESS_WEIGHT, _letter_frequencies, _letter_frequency, _textness, entropy
+from .text import TEXTNESS_THRESHOLD, TEXTNESS_WEIGHT, _flag, _letter_frequencies, _letter_frequency, _textness, entropy
 from .utils import PRINTABLES
 
 
@@ -33,7 +33,8 @@ stopfunc = ModuleType("stopfunc", """
 
     This submodule contains stop functions for the guess feature of codext.
     
-    - `flag`:       searches for the pattern "[Ff][Ll1][Aa4@][Gg9]" (either UTF-8 or UTF-16)
+    - `flag`:       searches for the pattern "[Ff][Ll1][Aa4@][Gg9]" (either UTF-8 or UTF-16) or checks that the whole output
+                    has the shape of a flag, e.g. "abc{flag}" (see text._flag)
     - `lang_**`:    checks if the given lang (any from the PROFILES_DIRECTORY of the langdetect module) is detected
     - `printables`: checks that every output character is in the set of printables
     - `regex`:      takes one argument, the regular expression, for checking a string against the given pattern
@@ -49,7 +50,7 @@ stopfunc.text = lambda s: stopfunc.printables(s) and entropy(s) < 4.6
 stopfunc.text.__name__ = stopfunc.text.__qualname__ = "text"
 stopfunc.text_strict = lambda s: stopfunc.text(s) and _textness(s) >= TEXTNESS_THRESHOLD
 stopfunc.text_strict.__name__ = stopfunc.text_strict.__qualname__ = "text_strict"
-stopfunc.flag = lambda x: re.search(r"[Ff][Ll1][Aa4@][Gg96]", ensure_str(x)) is not None
+stopfunc.flag = lambda x: re.search(r"[Ff][Ll1][Aa4@][Gg96]", ensure_str(x)) is not None or _flag(x)
 stopfunc.flag.__name__ = stopfunc.flag.__qualname__ = "flag"
 stopfunc.default = stopfunc.text
 
@@ -142,7 +143,7 @@ stopfunc._validate = _validate
 
 
 def __guess(input, stop_func, min_depth, max_depth, encodings, result, found=(), stop=True, show=False,
-            scoring_heuristic=False, extended=False, debug=False, timeout=None, max_nodes=None, beam=None):
+            scoring_heuristic=False, extended=False, debug=False, timeout=None, max_nodes=None, beam=None, fixed=None):
     """ Perform a breadth-first search using a ranking logic to select and prune the list of codecs.
     
     Each level holds the candidate decodings in the order of the ranking of their parents, then of their own ranking,
@@ -155,9 +156,13 @@ def __guess(input, stop_func, min_depth, max_depth, encodings, result, found=(),
     The search can be bounded with a timeout (in seconds), a maximum number of expanded nodes (each expansion tries
      every encoding on a node) and a beam (only the best-ranked children of each node are kept). It returns True when
      it was interrupted by one of these bounds.
+    
+    The encodings of some depths can be fixed (dictionary of depth: encoding name) ; at these depths, the nodes are only
+     decoded with this encoding, without ranking (hence whatever its score), the ones that fail to decode being dropped.
     """
     deadline = None if timeout is None else perf_counter() + timeout
     frontier, seen, nodes, w = [("", input, tuple(found))], {hash(b(input))}, 0, len(str(max_depth))
+    fixed = fixed or {}
     for depth in range(max_depth):
         e, next_frontier = encodings.get(depth, encodings.get(-1, [])), []
         for prev_input, inp, path in frontier:
@@ -175,8 +180,11 @@ def __guess(input, stop_func, min_depth, max_depth, encodings, result, found=(),
                 return True
             nodes += 1
             try:
-                children = list(__rank(prev_input, inp, path[-1] if path else "", e, scoring_heuristic, extended,
-                                       deadline=deadline))
+                if depth in fixed:
+                    children = __fixed(inp, fixed[depth])
+                else:
+                    children = list(__rank(prev_input, inp, path[-1] if path else "", e, scoring_heuristic, extended,
+                                           deadline=deadline))
             except _SearchBound:
                 if debug:
                     print("[!] Search bound reached")
@@ -203,6 +211,20 @@ def __guess(input, stop_func, min_depth, max_depth, encodings, result, found=(),
         if len(frontier := next_frontier) == 0:
             break
     return False
+
+
+def __fixed(input, encoding):
+    """ Decode the input with the given encoding (fixed layer), giving the list of children as __rank does (empty if
+         the decoding fails or gives nothing). """
+    try:
+        codec = CODECS_CACHE[encoding]
+    except KeyError:
+        codec = CODECS_CACHE[encoding] = lookup(encoding, False)
+    try:
+        out = codec.decode(input)[0]
+    except Exception:
+        return []
+    return [(out, encoding)] if len(out) > 0 else []
 
 
 def __guess_list(encoding):
@@ -315,6 +337,14 @@ def __score(prev_input, input, prev_encoding, encoding, codec, heuristic=False, 
     # ignore encodings that give an output identical to the input (identity transformation) or to the previous input
     if len(new_input) == 0 or prev_input is not None and b(input) == b(new_input) or b(prev_input) == b(new_input):
         return
+    # ignore encodings that cannot have produced the input, for the ones whose decoding is lossy but whose encoding of
+    #  the output gives the input back otherwise (e.g. a mixed-case input cannot come from uppercase or lowercase)
+    if sc.get('reversible', False):
+        try:
+            if b(codec.encode(new_input)[0]) != b(input):
+                return
+        except Exception:
+            return
     # ignore encodings that transitively give the same output (identity transformation by chaining twice a same
     #  codec (e.g. rot-15 is equivalent to rot-3 and rot-12 or rot-6 and rot-9)
     if transitive and prev_encoding:
@@ -425,7 +455,7 @@ def __score(prev_input, input, prev_encoding, encoding, codec, heuristic=False, 
 
 def guess(input, stop_func=stopfunc.default, min_depth=0, max_depth=5, include=None, exclude=None, found=(),
           stop=True, show=False, scoring_heuristic=True, extended=False, debug=False, timeout=None, max_nodes=None,
-          beam=None):
+          beam=None, layers=None):
     """ Try decoding without the knowledge of the encoding(s).
     
     :param input:             input text to be guessed
@@ -447,11 +477,34 @@ def guess(input, stop_func=stopfunc.default, min_depth=0, max_depth=5, include=N
     :param max_nodes:         maximum number of expanded nodes, each expansion trying every encoding on a candidate
                                (nothing means no limit)
     :param beam:              number of best-ranked decodings kept per candidate for the next depth (nothing means all)
+    :param layers:            list of the first layers of encoding, in decoding order (after the found encodings), each
+                               being an encoding name (fixed layer, decoded with this encoding only) or None (guessed
+                               layer, among the included encodings) or a list of category, codec or encoding names
+                               (guessed layer, among these encodings only)
     
     When a bound (timeout, max_nodes) is reached, the search stops and returns the solutions found so far.
+    
+    With layers, the maximum depth is at least the number of layers, the layers beyond them being guessed, and the
+     solutions are only searched once every fixed layer is decoded (e.g. with [None, "base64"] and a maximum depth of
+     3, a guessed layer, then Base64, then optionally another guessed layer).
     """
     if len(input) == 0:
-        return ""
+        return {}
+    # take the layers into account: the fixed ones are checked here (an unknown encoding raises a LookupError), the
+    #  guessed ones with a list of their own restrict the inclusion list of their depth
+    fixed, own = {}, {}
+    for i, layer in enumerate(layers or []):
+        if isinstance(layer, str) and layer not in ("", "?"):
+            lookup(layer, False)
+            fixed[i] = layer
+        elif isinstance(layer, (list, tuple)):
+            own[i] = list(layer)
+        elif layer not in (None, "", "?"):
+            raise ValueError(f"Bad layer: {layer!r} (expected an encoding name, None or a list of names)")
+    if layers:
+        max_depth = max(max_depth, len(layers))
+        if len(fixed) > 0:
+            min_depth = max(min_depth, max(fixed))
     # check for min and max depths
     if max_depth <= 0:
         raise ValueError("Depth must be a non-null positive integer")
@@ -486,6 +539,9 @@ def guess(input, stop_func=stopfunc.default, min_depth=0, max_depth=5, include=N
         #  {-1: [...], 2: [...], ...}      => means prefedined depths with their lists of in-/excluded encodings
         if not isinstance(l, dict) or not all(isinstance(k, int) for k in l.keys()):
             raise ValueError("Include argument shall be a list or a dictionary with integer keys")
+    # the guessed layers with their own lists override the inclusion lists of their depths
+    if len(own) > 0:
+        include = {**include, **own}
     # precompute encodings lists per depth and cache the related CodecInfo objects
     encodings, result = __make_encodings_dict(include, exclude), {}
     for n, v in zip(["timeout", "max_nodes", "beam"], [timeout, max_nodes, beam]):
@@ -493,7 +549,7 @@ def guess(input, stop_func=stopfunc.default, min_depth=0, max_depth=5, include=N
             raise ValueError(f"{n} must be a positive number")
     try:
         __guess(input, stop_func, min_depth, max_depth, encodings, result, found, stop, show, scoring_heuristic,
-                extended, debug, timeout, max_nodes, beam)
+                extended, debug, timeout, max_nodes, beam, fixed)
     except KeyboardInterrupt:
         pass
     CODECS_CACHE.clear()

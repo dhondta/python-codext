@@ -79,6 +79,23 @@ COW is made of 12 variations of the word "moo". Its memory is a tape of integer 
 
 -----
 
+### Doubling Machine
+
+The doubling machine is a toy machine with a single accumulator, starting at 0, and four commands: `*` (double the accumulator), `+` (add one to it), `z` (reset it to 0) and `.` (output it as a character, without changing it). Encoding generates a program that prints the text (as UTF-8), each byte being built from a reset accumulator by doubling it for each of its bits, from the most significant one, and adding one for the bits set ; decoding runs the program and returns its output.
+
+**Codec** | **Conversions** | **Aliases** | **Comment**
+:---: | :---: | --- | ---
+`doubling-machine` | text <-> doubling machine program | `doubling` | whitespace ignored ; other characters and outputting an accumulator greater than 255 are errors (with a non-strict errors handling, the accumulator is output modulo 256)
+
+```python
+>>> codext.encode("Hi", "doubling-machine")
+'z*+***+***.z*+*+**+***+.'
+>>> codext.decode("+*+*+*+*+*+.+.", "doubling")
+'?@'
+```
+
+-----
+
 ### LOLCODE
 
 [LOLCODE](https://esolangs.org/wiki/LOLCODE) programs start with `HAI` and end with `KTHXBYE`, and work on dynamically typed variables (`I HAS A <var> ITZ <value>`, `<var> R <value>`) holding untyped values (`NOOB`), booleans (`WIN` and `FAIL`), integers, floats or strings (with escapes such as `:)` for a newline). The language has prefix operators (`SUM OF <x> AN <y>`, `BOTH SAEM <x> AN <y>`, `SMOOSH <x> AN <y> MKAY`, ...), conditionals (`O RLY?` and `WTF?`), loops (`IM IN YR <label> ... IM OUTTA YR <label>`) and functions (`HOW IZ I <name> ... IF U SAY SO`), and prints with `VISIBLE` (with a newline, unless ended with `!`). Encoding generates an ASCII program with one `VISIBLE` per line of the text. Programs are run according to the [1.2 specification](https://github.com/justinmeza/lolcode-spec/blob/master/v1.2/lolcode-spec-v1.2.md), with the behavior of the [reference interpreter](https://github.com/justinmeza/lci) (lci) where the specification says nothing.
@@ -180,4 +197,38 @@ b'Hello World!'
 'pipi pi pi pi pi pi pi pi pi pika pichu pi pi pi pi pi pi pi pi pi pipi ka chu pichu pikachu pipi pi pi pi pi pika pichu pi pi pi pi pi pi pi pi pipi ka chu pichu pi pikachu'
 >>> codext.decode("pi pi pi pi pi pi pi pi pika pipi pi pi pi pi pi pi pi pi pichu ka chu pipi pi pikachu", "pikalang")
 'A'
+```
+
+-----
+
+### Postfix
+
+This is a tiny calculator working with [Reverse Polish Notation](https://en.wikipedia.org/wiki/Reverse_Polish_notation) (RPN), i.e. a postfix notation: a number is pushed onto the stack, the operators `+`, `-` and `*` pop two values (the second operand first, e.g. `7 2 -` gives 5) and push the result, and `.` pops a value and outputs it as a character. Encoding generates a program that prints the text (as UTF-8), each byte being pushed then printed, or, with the `-add-N`, `-sub-N` and `-mul-N` variants, pushed as the result of an operation with the number `N` (the multiplication giving the quotient, then the remainder added, e.g. `14 7 * 1 + .` for `c` with `-mul-7`) ; decoding runs the program, whatever the variant, and returns its output.
+
+**Codec** | **Conversions** | **Aliases** | **Comment**
+:---: | :---: | --- | ---
+`postfix` | text <-> RPN program | `rpn`, `postfix-add-7`, `rpn-sub-42`, `postfix-mul-16` | tokens separated by whitespace ; numbers may be negative ; an invalid token, a lacking operand or outputting a value out of the range of a byte are errors (with a non-strict errors handling, the program stops when an operand is lacking and the value is output modulo 256)
+
+```python
+>>> codext.encode("Hi", "rpn-add-7")
+'65 7 + . 98 7 + .'
+>>> codext.decode("2 3 4 * + 7 - 65 + .", "postfix")
+'H'
+```
+
+-----
+
+### Tiny VM
+
+Tiny VM is a toy stack machine whose program is a sequence of bytes, written in hexadecimal, with four opcodes: `01 nn` (push the byte `nn` onto the stack), `02` (pop a byte and print it), `03` (pop `a` and `b`, push `(a + b) mod 256`) and `04` (pop `a` and `b`, push `a XOR b`). Encoding generates a program that prints the text (as UTF-8), each byte being pushed then printed, or, with the `-add-N` and `-xor-N` variants, pushed as the result of an addition or of a XOR with the key `N` (from 0 to 255) ; decoding runs the program, whatever the variant, and returns its output.
+
+**Codec** | **Conversions** | **Aliases** | **Comment**
+:---: | :---: | --- | ---
+`tiny-vm` | text <-> Tiny VM program (hex) | `tinyvm`, `tiny-vm-add-1`, `tiny-vm-xor-90` | hexadecimal digits case-insensitive ; whitespace ignored ; an unknown opcode or a missing operand stops the program with a non-strict errors handling
+
+```python
+>>> codext.encode("Hi", "tiny-vm-xor-90")
+'0112015a04020133015a0402'
+>>> codext.decode("01 48 02 01 69 02", "tiny-vm")
+'Hi'
 ```

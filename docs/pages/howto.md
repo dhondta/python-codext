@@ -250,6 +250,20 @@ The `__guess__` list of codec names is used to limit the possibilities in the tr
     
     As a best practice, static names for the [guessing mode](guessing.md) should be limited to 16, in order to avoid exponential computation time in the search tree algorithm.
 
+### Crack function
+
+A cipher whose key cannot be listed for the guessing mode (e.g. the parameters `a,b` of `affine`) can define how to recover it, for [`codext.crack`](analysis.md#cracking), as a function given with the `crack` keyword-argument of `add`/`add_map`. This function takes the ciphertext, a maximum key length (`None` for its own default) and a deadline (a value of `time.perf_counter()` after which it shall stop searching, or `None`), and yields the encodings (with their keys) to be tried, from the most likely one ; `codext.crack` then decodes the ciphertext with each of them, ranks the outputs by how much they look like a text and applies the limit and the timeout.
+
+```python
+def mycipher_crack(text, max_key_length=None, deadline=None):
+    for key in candidate_keys(text, max_key_length):  # e.g. by frequency analysis
+        yield f"mycipher-{key}"
+
+add("mycipher", mycipher_encode, mycipher_decode, r"^mycipher(?:[-_](.+))?$", crack=mycipher_crack)
+```
+
+The helpers shared by the crack functions of the ciphers (`expired(deadline)`, `period(key)` and the `TEXT_SCORE` of each character) are in [`codext/ciphers/_crack.py`](https://github.com/dhondta/python-codext/blob/main/src/codext/ciphers/_crack.py). A codec without a crack function has the encodings of its `__guess__` list tried instead.
+
 -----
 
 ### Adding a new codec to `codext`

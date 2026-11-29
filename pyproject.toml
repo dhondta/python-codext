@@ -66,6 +66,7 @@ dynamic = ["version"]
 [project.optional-dependencies]
 argon2 = ["argon2-cffi>=21.0.0"]
 bcrypt = ["bcrypt>=4.0.0"]
+gui = ["tkinterdnd2>=0.4.0"]
 
 [project.readme]
 file = "README.md"
@@ -122,4 +123,5 @@ base32768 = "codext.base.base65536:main32768"
 base65536 = "codext.base.base65536:main65536"
 base131072 = "codext.base.base131072:main131072"
 codext = "codext.__main__:main"
+codext-gui = "codext.gui:main"
 unbase = "codext.base.__init__:main"

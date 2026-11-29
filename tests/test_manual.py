@@ -660,6 +660,27 @@ class ManualTestCase(TestCase):
         self.assertEqual(codecs.decode(URL, "url"), STR)
         self.assertEqual(codecs.decode(b(URL), "url"), b(STR))
         self.assertEqual(codext.guess(URL), {('url', ): STR})
+        # any token "%xx" is decoded (in any case), even for a character that is never encoded, while an incomplete or
+        #  invalid one is left as is
+        self.assertEqual(codecs.decode("%48%65%79%21%2e%2E", "url"), "Hey!..")
+        self.assertEqual(codecs.decode(b"%41%2d%5F%30", "url"), b"A-_0")
+        self.assertEqual(codecs.decode("100% %zz %4 %", "url"), "100% %zz %4 %")
+        self.assertEqual(codecs.decode(codecs.encode("".join(map(chr, range(256))), "url"), "url"),
+                         "".join(map(chr, range(256))))
+        # double encoding: decoded and guessed with "url-double", while a single encoding is still guessed with "url"
+        URL2 = codecs.encode(STR, "url-double")
+        self.assertTrue(URL2.startswith("Hey%2521%2520This%2520is"))
+        self.assertEqual(codecs.encode(codecs.encode(STR, "url"), "url"), URL2)
+        self.assertEqual(codecs.decode(URL2, "url-double"), STR)
+        self.assertEqual(codecs.decode(b(URL2), "urlencode_double"), b(STR))
+        self.assertEqual(codecs.decode(URL2, "url"), codecs.encode(STR, "url"))
+        self.assertEqual(codext.guess(URL2), {('url-double', ): STR})
+        self.assertEqual(codext.guess(URL), {('url', ): STR})
+        self.assertEqual(codext.guess("..%252f..%252fetc%252Fpasswd", codext.stopfunc.regex("etc/passwd")),
+                         {('url-double', ): "../../etc/passwd"})
+        # decoding a single encoding twice gives the same result, unless it holds a literal "%" with two hex digits
+        self.assertEqual(codecs.decode(URL, "url-double"), STR)
+        self.assertEqual(codecs.decode("100%2541", "url-double"), "100A")
 
     def test_codec_octal(self):
         # sentence with zero-padded ordinals (as given by "od -b") and a trailing newline: must be decoded and guessed,
@@ -845,6 +866,12 @@ class ManualTestCase(TestCase):
         self.assertRaises(NotImplementedError, codecs.decode, STR, "pascal")
         self.assertRaises(NotImplementedError, codecs.decode, STR, "slug")
         self.assertRaises(NotImplementedError, codecs.decode, STR, "snake")
+        # the case of the letters to bits, the whitespaces being kept and the other characters ignored
+        self.assertEqual(codecs.encode("hElLo, WoRlD!", "casebits"), "01010 10101")
+        self.assertEqual(codecs.encode(b"hElLo\nWoRlD", "case-bits-inverted"), b"10101\n01010")
+        self.assertEqual(codecs.encode("abc", "case2bits"), "000")
+        self.assertEqual(codecs.encode("", "casebits"), "")
+        self.assertRaises(NotImplementedError, codecs.decode, "0101", "casebits")
     
     def test_codec_checksum_functions(self):
         from codext.checksums.crc import CRC
@@ -899,6 +926,18 @@ class ManualTestCase(TestCase):
         self.assertEqual(codecs.decode(STR.replace("this", "that"), "substitute-that/this"), STR)
         self.assertEqual(codecs.encode(STR, "tokenize-2"), "th is  i s  a  te st")
         self.assertRaises(LookupError, codecs.encode, STR, "tokenize-200")
+        # each token is left-padded up to the given length, with "0" by default, the longer ones being left as is
+        self.assertEqual(codecs.encode("101 1100001\n1 11111111 101010101", "leftpad-8"),
+                         "00000101 01100001\n00000001 11111111 101010101")
+        self.assertEqual(codecs.encode(b"ab cdef", "lpad-4-*"), b"**ab cdef")
+        self.assertEqual(codecs.encode("ab  cd", "left_pad_3_-"), "-ab  -cd")
+        self.assertRaises(NotImplementedError, codecs.decode, "0001", "leftpad-4")
+        # or right-padded
+        self.assertEqual(codecs.encode("101 1100001\n1 11111111 101010101", "rightpad-8"),
+                         "10100000 11000010\n10000000 11111111 101010101")
+        self.assertEqual(codecs.encode(b"ab cdef", "rpad-4-*"), b"ab** cdef")
+        self.assertEqual(codecs.encode("ab  cd", "right_pad_3_-"), "ab-  cd-")
+        self.assertRaises(NotImplementedError, codecs.decode, "1000", "rightpad-4")
     
     def test_codec_huffman(self):
         import heapq

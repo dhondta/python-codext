@@ -17,6 +17,7 @@ The following parameters are tunable:
 - `timeout`: the maximum duration of the search, in seconds ; by default, `None`, meaning no limit.
 - `max_nodes`: the maximum number of expanded candidates, each expansion decoding a candidate with every considered encoding ; by default, `None`, meaning no limit.
 - `beam`: the number of best-ranked decodings of each candidate that are kept for the next depth ; by default, `None`, meaning all of them.
+- `layers`: a list of the first layers of encoding, in decoding order, each being an encoding name (a fixed layer, decoded with this encoding only, whatever its score), `None` (a guessed layer, among the included encodings) or a list of category, codec or encoding names (a guessed layer, among these encodings only) ; by default, `None`. The maximum depth is then at least the number of layers, the layers beyond them being guessed, and the solutions are only searched once every fixed layer is decoded (e.g. with `[None, "base64"]` and `max_depth=3`: a guessed layer, then Base64, then optionally another guessed layer). An unknown encoding raises a `LookupError`.
 
 When the `timeout` or `max_nodes` bound is reached, the search stops and returns the results found so far. The search decodes and ranks each candidate only once, level by level, and expands a decoded output only once even when several chains of encodings lead to it (the best-ranked chain is kept).
 
@@ -77,6 +78,15 @@ If we are sure that only `base` (which is a valid [category](features.md#list-co
 {}
 ```
 
+When some layers are known but not the others, they can be set with the `layers` parameter, the other layers being guessed:
+
+```python
+>>> codext.guess("CJG3Ix8bVcSRMLOqwDUg28aDsT7", "test", layers=[None, "base64"])
+{('base62', 'base64'): 'This is a test'}
+>>> codext.guess("CJG3Ix8bVcSRMLOqwDUg28aDsT7", "test", layers=[["base"], "base64"])
+{('base62', 'base64'): 'This is a test'}
+```
+
 Another example of 2-stages encoded string:
 
 ```python
@@ -108,7 +118,7 @@ A few stop functions are predefined in the `stopfunc` submodule.
 
 Currently, the following stop functions are provided:
 
-- `flag`:           searches for the pattern "`[Ff][Ll1][Aa4@][Gg9]`" (either UTF-8 or UTF-16)
+- `flag`:           searches for the pattern "`[Ff][Ll1][Aa4@][Gg9]`" (either UTF-8 or UTF-16) or checks that the whole output has the shape of a flag (e.g. `demo{z1gzag_f3nce}`, see below)
 - `lang_**`:        checks if the given lang is detected (note that it first checks if all characters are text ; see `text` hereafter)
 - `printables`:     checks that every output character is in the set of printables
 - `regex(pattern)`: takes one argument, the regular expression, for checking a string against the given pattern
@@ -137,12 +147,14 @@ True
 [...]
 ```
 
-Additionally, a simple stop function is predefined for CTF players, matching various declinations of the word *flag*. Alternatively, a pattern can always be used when flags have a particular format.
+Additionally, a simple stop function is predefined for CTF players, matching various declinations of the word *flag* or an output that has, as a whole, the shape of a flag: a prefix of letters or digits (holding at least two letters, e.g. `CTF`, `picoCTF` or `demo`), then braces around words separated by underscores, hyphens or dots, mostly made of letters once their leetspeak characters are replaced (e.g. `z1gzag` for `zigzag`) and consistently cased (lowercase, uppercase, capitalized or camel case), or of digits. This rejects e.g. a hash between braces, and a usual prefix that is still substituted (e.g. `synt{...}`, the ROT13 of `flag{...}`). Alternatively, a pattern can always be used when flags have a particular format.
 
 ```python
 >>> codext.stopfunc.flag("test string")
 False
 >>> codext.stopfunc.flag("test f1@9")
+True
+>>> codext.stopfunc.flag("demo{z1gzag_f3nce}")
 True
 >>> codext.stopfunc.regex(r"^CTF\{.*?\}$")("CTF{098f6bcd4621d373cade4e832627b4f6}")
 True
@@ -181,7 +193,7 @@ Each time a backend is loaded, it gets `lang_**` stop functions attached to the 
 
 At each step of the search, the candidate encodings are decoded and ranked with a score, the best ones being tried first. The score combines characteristics of the input compared to those expected by each codec (length of its charset, padding, whole quanta for the bases whose N is a power of 2, e.g. 4 characters for Base64, rate of printable characters, expansion factor and entropy, the padding being left out of these characteristics) and a characteristic of the decoded output: how much it looks like a text.
 
-This "textness" depends on the script of the letters. For Latin letters, it is mainly given by the rate of common bigrams among the pairs of successive letters (around 70% for English texts, against around 15% for random letters ; most of these bigrams are also common in other Latin-script languages such as French, German, Spanish or Italian), weighted by the rate of printable characters, the rate of letters and spaces (at least 60% in a text), the number of distinct letters, the length of the words, the rate of tokens that are words or numbers (unlike e.g. a keyboard shift of an encoded string) the changes from a lowercase to an uppercase letter inside a word (rare in a text, they reveal e.g. a rotation of a text such as `gsThe quick ... lazy do`, and do not count as common bigrams) and the function words such as "the", "et" or "und" (a reversed text, which holds the same bigrams, holds reversed function words such as "eht" instead). For other scripts (e.g. Cyrillic, Greek, Arabic or CJK), it only relies on language-independent features: the rate of letters of the dominant script, the rate of letters, spaces and punctuation, and the length of the words (for the scripts that separate words with spaces). As these features cannot distinguish a text from a substitution of its characters, the outputs of such codecs are only rated from Latin letters. A bonus is given when the output looks like a text (textness above 0.5) and more than the input, which favours the right decoding over transformations that never fail (e.g. keyboard shifts) without favouring wrong decodings in a chain of encodings. Codecs that only substitute characters (e.g. `rot`, `xor`, `kbshift`) also get a penalty when their output looks less like a text than their input. For these codecs, the textness of the input and of the output is also weighted by how well their letters follow the letter frequencies of a text, compared with the other shifts of these letters and, for the output, with the shifts of the letters of the input, as for cracking a Caesar cipher. This tells a short text from a wrong shift of its letters that happens to hold more common bigrams (e.g. `Owilha patp bkn w Ywaown Yeldan.` against `Sample text for a Caesar Cipher.`), without penalising a text with uncommon letters, which is still the best-distributed of its shifts.
+This "textness" depends on the script of the letters. For Latin letters, it is mainly given by the rate of common bigrams among the pairs of successive letters (around 70% for English texts, against around 15% for random letters ; most of these bigrams are also common in other Latin-script languages such as French, German, Spanish or Italian), weighted by the rate of printable characters, the rate of letters and spaces (at least 60% in a text), the number of distinct letters, the length of the words, the rate of tokens that are words or numbers (unlike e.g. a keyboard shift of an encoded string) the changes from a lowercase to an uppercase letter inside a word (rare in a text, they reveal e.g. a rotation of a text such as `gsThe quick ... lazy do`, and do not count as common bigrams) and the function words such as "the", "et" or "und" (a reversed text, which holds the same bigrams, holds reversed function words such as "eht" instead). For a short text (less than 64 letters), whose few bigrams can be matched by a wrong substitution of its letters (e.g. `Ileeb Tbyem`, a shift of `Svool Dliow`, itself the Atbash of `Hello World`), the frequency of its trigrams in English texts also weighs, all the more as the text is short, but only when they are rare (other languages and texts with uncommon words, e.g. `The quick brown fox jumps over the lazy dog`, still hold enough common trigrams). The rate of clean words also applies to a single word (e.g. unlike `OU@NA@]C@RIeHReL@RXG`), and the braces of a flag separate words (e.g. `flag{this_is_a_flag}`). As the few words of a flag, often in leetspeak, rate low, an output that has the shape of a flag (see the `flag` stop function) is rated at least 0.6, hence accepted by `text_strict` and favoured by the ranking ; its content is not rated, as its few letters cannot be told apart from a shift of them. For other scripts (e.g. Cyrillic, Greek, Arabic or CJK), it only relies on language-independent features: the rate of letters of the dominant script, the rate of letters, spaces and punctuation, and the length of the words (for the scripts that separate words with spaces). As these features cannot distinguish a text from a substitution of its characters, the outputs of such codecs are only rated from Latin letters. A bonus is given when the output looks like a text (textness above 0.5) and more than the input, which favours the right decoding over transformations that never fail (e.g. keyboard shifts) without favouring wrong decodings in a chain of encodings. Codecs whose decoding loses information but whose encoding of the output must give the input back (e.g. `uppercase`, `lowercase`, `capitalize` and `title`) are only considered for an input that they can produce, e.g. not for a mixed-case input as `HeLLo WorLD` (whose decodings by `uppercase` and `lowercase` would otherwise rank first, as they look like texts). Codecs that only substitute characters (e.g. `rot`, `xor`, `kbshift`) also get a penalty when their output looks less like a text than their input. For these codecs, the textness of the input and of the output is also weighted by how well their letters follow the letter frequencies of a text, compared with the other shifts of these letters and, for the output, with the shifts of the letters of the input, as for cracking a Caesar cipher. This tells a short text from a wrong shift of its letters that happens to hold more common bigrams (e.g. `Owilha patp bkn w Ywaown Yeldan.` against `Sample text for a Caesar Cipher.`), without penalising a text with uncommon letters, which is still the best-distributed of its shifts.
 
 !!! warning "Work in progress"
     

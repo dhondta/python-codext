@@ -92,11 +92,11 @@ This implements the full list of characters available at [this reference](https:
 
 ### URL
 
-This handles URL encoding, regardless of the case when decoding and with no error.
+This handles URL encoding, regardless of the case when decoding and with no error. Any token `%xx` is decoded, even for a character that is never encoded (e.g. `%41` for `A`), while a `%` that does not start a token (e.g. in `100%`) is left as is. The `-double` variant encodes and decodes twice, for double encoded strings (e.g. `%2520` for a space, as in path traversal payloads such as `..%252f`) ; both encodings are tried while guessing.
 
 **Codec** | **Conversions** | **Aliases** | **Comment**
 :---: | :---: | --- | ---
-`url` | text <-> URL encoded text | `url`, `urlencode` | 
+`url` | text <-> URL encoded text | `url`, `urlencode`, `url-double`, `urlencode-double` | `-double` encodes or decodes twice
 
 ```python
 >>> codecs.encode("?=this/is-a_test/../", "url")
@@ -105,5 +105,9 @@ This handles URL encoding, regardless of the case when decoding and with no erro
 '?=this/is-a_test/../'
 >>> codext.decode("%3f%3dthis%2fis-a_test%2f%2e%2e%2f", "urlencode")
 '?=this/is-a_test/../'
+>>> codext.encode("../etc/passwd", "url-double")
+'%252E%252E%252Fetc%252Fpasswd'
+>>> codext.decode("..%252f..%252fetc%252Fpasswd", "url-double")
+'../../etc/passwd'
 ```
 

@@ -73,9 +73,21 @@ textness             : 0.2051
 | `vigenere`, `beaufort`, `gronsfeld` | For each key length (up to 20 letters by default), each key letter is the shift of the corresponding letters (taken every key length letters) that distributes them the most as in a text ; the best keys are then refined letter by letter with the trigrams of the whole output |
 | `vernam` (repeating-key XOR) | The most likely key sizes (up to 32 characters by default) are the ones whose successive blocks are the closest in Hamming distance ; for each of them, each key character is the one that makes the corresponding characters look the most as a text |
 | `columnar` | All the orders of the columns are tried (brute force, up to 7 columns by default, i.e. 5913 orders), keeping the orders whose outputs hold the most common English trigrams |
+| `affine` | For each usual alphabet (`?l?u?s`, `?l?u`, `?l`, `?u`, ...) holding every letter of the ciphertext and whose cases of letters both show in it (a lowercase ciphertext does not come from `?l?u`), every pair of parameters `a,b` is rated by the letter frequencies of its output, then the best ones (all of them for a short ciphertext, e.g. a flag) as `crack` rates the outputs ; the other characters are left as is (e.g. the braces of a flag encoded with `errors="leave"`) |
 | any other codec | The encodings it lists for the guess mode are tried and ranked (e.g. `railfence-1` to `railfence-10`, `rot-1` to `rot-25`, `skip-1` to `skip-8`) |
 
-The score is the mean of the textness of the output (as rated by the guess mode) and of the frequency of its trigrams in English texts (only the latter for an output without spaces, as the textness relies on words), weighted by the fit of its letter frequencies.
+The key recovery of a cipher is defined by its codec, as the `crack` function given to [`add` or `add_map`](howto.md#crack-function) ; `codext.crackable()` lists the codecs that define one:
+
+```python
+>>> codext.crackable()
+['affine', 'beaufort', 'columnar', 'gronsfeld', 'vernam', 'vigenere']
+```
+
+The score is the geometric mean of the textness of the output (as rated by the guess mode) and of the frequency of its trigrams in English texts (only the latter for an output without separators of words, i.e. spaces, underscores, hyphens or braces, as the textness relies on words), weighted by the fit of its letter frequencies. A flag (e.g. `demo{affine_crack3d}`) is also rated from its words (`demo affine cracked`), and favoured when its prefix is a usual one (e.g. `flag`, `CTF` or `HTB`). The characters that a cipher does not handle may have been left as is while encoding, hence they are also left as is when the strict decoding fails.
+
+!!! tip "Short ciphertexts"
+
+    On a short ciphertext, e.g. a flag with an unusual prefix, the statistics may not tell the right key from a few wrong ones that happen to look as much like a text: the right output is then among the first ones, but not necessarily the first one. In the graphical tool, the outputs matching the pattern (e.g. the expected prefix of the flag) come first.
 
 `crack` accepts the following arguments:
 

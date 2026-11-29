@@ -14,7 +14,12 @@ This codec:
 
 Reference: https://en.wikipedia.org/wiki/Transposition_cipher#Columnar_transposition
 """
+import heapq
+from itertools import permutations
+
+from ._crack import expired
 from ..__common__ import *
+from ..text import _trigrams
 
 
 __examples__ = {
@@ -76,5 +81,42 @@ def columnar_decode(key1=None, key2=None):
     return decode
 
 
+# characters of the keys found by the crack function, in their order (digits only up to 9 columns, e.g. "23541")
+CRACK_KEY = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def columnar_crack(text, max_key_length=None, deadline=None, n_best=50):
+    """ Try all the orders of the columns, up to the given number of columns (7 by default, i.e. 5913 orders), keeping
+         the orders whose outputs hold the most common trigrams. """
+    text = ensure_str(text)
+    l, lower, best = len(text), text.lower(), []
+    for n in range(2, min(max_key_length or 7, l, len(CRACK_KEY)) + 1):
+        # only the first rows are rated (about 400 characters), as they suffice to tell the right order
+        lengths, rows = [l // n + (j < l % n) for j in range(n)], max(1, min(l // n + 1, 400 // n))
+        for c, order in enumerate(permutations(range(n))):
+            # cut the ciphertext into columns, read in the given order
+            cols, i = [None] * n, 0
+            for j in order:
+                cols[j], i = lower[i:i+lengths[j]], i + lengths[j]
+            out = "".join(x for r in range(rows) for j in range(n)
+                          if r < lengths[j] and "a" <= (x := cols[j][r]) <= "z")
+            item = (_trigrams(out), n, order)
+            if len(best) < n_best:
+                heapq.heappush(best, item)
+            elif item > best[0]:
+                heapq.heapreplace(best, item)
+            if c % 256 == 255 and expired(deadline):
+                break
+        if expired(deadline):
+            break
+    for _, n, order in sorted(best, reverse=True):
+        # the column read in r-th position gets the r-th character of the key
+        key = [""] * n
+        for r, j in enumerate(order):
+            key[j] = CRACK_KEY[r]
+        yield "columnar-" + "".join(key)
+
+
 add("columnar", columnar_encode, columnar_decode,
-    r"^columnar(?:[-_]transposition)?(?:[-_]cipher)?(?:[-_]([a-zA-Z0-9]+))?(?:[-_]([a-zA-Z0-9]+))?$", penalty=.1)
+    r"^columnar(?:[-_]transposition)?(?:[-_]cipher)?(?:[-_]([a-zA-Z0-9]+))?(?:[-_]([a-zA-Z0-9]+))?$", penalty=.1,
+    crack=columnar_crack)

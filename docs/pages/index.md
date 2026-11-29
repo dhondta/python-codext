@@ -13,3 +13,9 @@ The `bcrypt` hashing codec is much faster with the optional [`bcrypt`](https://p
 ```sh
 pip install codext[bcrypt]
 ```
+
+The optional [graphical tool](cli.md#graphical-tool) supports drag-and-drop with the [`tkinterdnd2`](https://pypi.org/project/tkinterdnd2/) package, installed with the `gui` extra:
+
+```sh
+pip install codext[gui]
+```

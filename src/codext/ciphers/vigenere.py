@@ -19,9 +19,12 @@ This codec:
 
 Reference: https://en.wikipedia.org/wiki/Vigen%C3%A8re_cipher
 """
+from collections import Counter
 from string import ascii_lowercase as LC, ascii_uppercase as UC, digits as DG
 
+from ._crack import expired, period
 from ..__common__ import *
+from ..text import LETTER_FREQUENCIES, _trigrams
 
 __examples1__ = {
     'enc(autoclave)':         None,
@@ -108,11 +111,50 @@ def __make(enc, char_func, key_stream=False, key_desc="alphabetic"):
     return _code(), _code(True)
 
 
+def _crack(cipher):
+    """ Make the crack function of a polyalphabetic substitution (Beaufort, Gronsfeld or Vigenere): for each key length,
+         each key letter is the shift that distributes the corresponding letters the most as in a text (the classic
+         attack of the Vigenere cipher, by frequency analysis of each column), the best keys being then refined letter
+         by letter with the trigrams of the whole output. """
+    def crack(text, max_key_length=None, deadline=None):
+        letters = [ord(c) - 97 for c in ensure_str(text).lower() if "a" <= c <= "z"]
+        # a Beaufort letter is the key letter minus the plaintext letter, unlike a Vigenere letter (the plaintext
+        #  letter plus the key letter) ; a Gronsfeld key is made of digits, that is, of shifts from 0 to 9
+        plain = (lambda c, s: (s - c) % 26) if cipher == "beaufort" else (lambda c, s: (c - s) % 26)
+        shifts = range(10) if cipher == "gronsfeld" else range(26)
+        decode = lambda key: "".join(chr(97 + plain(c, key[i % len(key)])) for i, c in enumerate(letters))
+        keys = []
+        for k in range(1, min(max_key_length or 20, max(1, len(letters) // 2)) + 1):
+            key = []
+            for i in range(k):
+                counts = Counter(letters[i::k])
+                key.append(max(shifts, key=lambda s: sum(n * LETTER_FREQUENCIES[plain(c, s)]
+                                                         for c, n in counts.items())))
+            if (key := period(key)) not in keys:
+                keys.append(key)
+            if expired(deadline):
+                break
+        # the frequency analysis of a column can miss its shift when the column holds few letters (e.g. "rpinbow"
+        #  instead of "rainbow"), hence the best keys are refined letter by letter with the trigrams of the output
+        keys.sort(key=lambda key: -_trigrams(decode(key)))
+        for key in keys[:3]:
+            best, improved = _trigrams(decode(key)), True
+            while improved and not expired(deadline):
+                improved = False
+                for i in range(len(key)):
+                    for s in shifts:
+                        if s != key[i] and (score := _trigrams(decode(key[:i] + [s] + key[i+1:]))) > best:
+                            best, key[i], improved = score, s, True
+        for key in keys:
+            yield f"{cipher}-" + "".join(str(s) if cipher == "gronsfeld" else chr(97 + s) for s in key)
+    return crack
+
+
 add("autoclave", *__make("autoclave", vchar, True), r"auto(?:clave|key)(?:[-_]cipher)?(?:[-_]([a-zA-Z]+))?$",
     examples=__examples1__, guess=__guess1__, penalty=.1)
 
 add("beaufort", *__make("beaufort", bchar), r"beaufort(?:[-_]cipher)?(?:[-_]([a-zA-Z]+))?$",
-    examples=__examples2__, guess=__guess2__, penalty=.1)
+    examples=__examples2__, guess=__guess2__, penalty=.1, crack=_crack("beaufort"))
 
 enc, dec = __make("trithemius", vchar)
 def __gronsfeld(f):
@@ -125,7 +167,8 @@ def __gronsfeld(f):
 
 
 add("gronsfeld", *map(__gronsfeld, __make("gronsfeld", vchar, key_desc="numeric")),
-    r"gronsfeld(?:[-_]cipher)?(?:[-_]([0-9]+))?$", examples=__examples5__, guess=__guess5__, penalty=.1)
+    r"gronsfeld(?:[-_]cipher)?(?:[-_]([0-9]+))?$", examples=__examples5__, guess=__guess5__, penalty=.1,
+    crack=_crack("gronsfeld"))
 
 add("porta", *__make("porta", pchar), r"porta(?:[-_]cipher)?(?:[-_]([a-zA-Z]+))?$",
     examples=__examples6__, guess=__guess6__, penalty=.1)
@@ -134,5 +177,5 @@ add("trithemius", enc(k := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), dec(k), r"trithemius(?
     examples=__examples3__, guess=__guess3__, penalty=.1)
 
 add("vigenere", *__make("vigenere", vchar), r"vigen[eè]re(?:[-_]cipher)?(?:[-_]([a-zA-Z]+))?$",
-    examples=__examples4__, guess=__guess4__, penalty=.1)
+    examples=__examples4__, guess=__guess4__, penalty=.1, crack=_crack("vigenere"))
 

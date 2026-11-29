@@ -7,6 +7,9 @@ These are dummy codecs for manipulating strings, for use with other codecs in en
    by another one, e.g. "substitute-this/that")
 - reverse (whole text), reverse-lines (each line) and reverse-words (each word)
 - strip-spaces (removes the spaces) and tokenize (splits the text into tokens of N characters separated by spaces)
+- leftpad and rightpad (pad each token, i.e. each run of non-whitespace characters, on the left or on the right up to
+   N characters with a given character, "0" by default, e.g. "leftpad-8" or "rightpad-8-x"), which only encode as the
+   padding cannot be told apart from the token
 
 These codecs:
 - en/decodes strings from str to str
@@ -60,3 +63,13 @@ def tokenize(n):
     return code
 add("tokenize", tokenize, tokenize, r"^(tokenize[-_]?[1-9][0-9]*)$", guess=None)
 
+
+def _pad(method):
+    def pad(length, char=None):
+        n, c = int(length), char or "0"
+        def code(input, errors="strict"):
+            return re.sub(r"\S+", lambda m: getattr(m.group(), method)(n, c), input), len(input)
+        return code
+    return pad
+add("leftpad", _pad("rjust"), None, r"^l(?:eft)?[-_]?pad[-_]?([1-9][0-9]*)(?:[-_](.))?$", guess=None)
+add("rightpad", _pad("ljust"), None, r"^r(?:ight)?[-_]?pad[-_]?([1-9][0-9]*)(?:[-_](.))?$", guess=None)
