@@ -182,8 +182,9 @@ class TestCodecsBase(TestCase):
 
     def test_codec_base32(self):
         for b32, enc in zip(["ORUGS4ZANFZSAYJAORSXG5A=", "qtwg1h3ypf31yajyqt1zg7y=", "EHK6ISP0D5PI0O90EHIN6T0=",
-                             "fjn6kwt0e5tk0s90fjkr6x0=", "EHM6JWS0D5SJ0R90EHJQ6X0="],
-                            ["base32", "zbase32", "base32-hex", "geohash", "crockford"]):
+                             "fjn6kwt0e5tk0s90fjkr6x0=", "EHM6JWS0D5SJ0R90EHJQ6X0=",
+                             "gjn8kws1f7sk1rb1gjkq8x1="],
+                            ["base32", "zbase32", "base32-hex", "geohash", "crockford", "base32-nano"]):
             self.assertEqual(codecs.encode(STR, enc), b32)
             self.assertEqual(codecs.encode(b(STR), enc), b(b32))
             self.assertEqual(codecs.decode(b32, enc), STR)
