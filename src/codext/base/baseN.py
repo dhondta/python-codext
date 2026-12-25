@@ -6,7 +6,7 @@ These are the classical base encodings, defined by their charsets (most of them 
 
 - base1 (unary), base2, base3, base4, base8, base10 (decimal), base11, base16 (hexadecimal), base26 (letters), base36,
    base62, base63 (with "_"), base67 (with "-_.!~") and base128 (ASCII)
-- base32 (RFC 4648) and its variants: extended hex (RFC 4648), z-base-32 (Zimmermann), Crockford's and Geohash
+- base32 (RFC 4648) and its variants: extended hex (RFC 4648), z-base-32 (Zimmermann), Crockford's, Geohash and Nano
 - base58 in its Bitcoin, Ripple and Flickr (short URL) variants
 - base64 (RFC 4648) and its URL- and filename-safe variant
 
@@ -80,15 +80,17 @@ B32 = {
     r'(?:[-_](ext(ended)?)?)?[-_]hex$': digits + upper[:22],
     r'[-_]?crockford':                  digits + "ABCDEFGHJKMNPQRSTVWXYZ",
     r'[-_]?geohash':                    digits + "bcdefghjkmnpqrstuvwxyz",
+    r'[-_]?nano':                       "13456789abcdefghijkmnopqrstuwxyz",
 }
-base2n(B32, r"^(?:base[-_]?32(|[-_]inv(?:erted)?|(?:[-_]ext(?:ended)?)?[-_]hex|[-_](?:z|geohash|crockford))|"
+base2n(B32, r"^(?:base[-_]?32(|[-_]inv(?:erted)?|(?:[-_]ext(?:ended)?)?[-_]hex|[-_](?:z|geohash|crockford|nano))|"
        r"(zbase32|geohash|crockford))$", padding_char="=",
-       guess=["base32", "base32-inv", "base32-hex", "base32-geohash", "base32-crockford"])
+       guess=["base32", "base32-inv", "base32-hex", "base32-geohash", "base32-crockford", "base32-nano"])
 main32 = main(32, "RFC 4648")
 main32hex = main(32, "RFC 4648", "hex", False)
 main32geo = main(32, "<https://en.wikipedia.org/wiki/Geohash>", "geohash", False)
 main32crk = main(32, "<https://www.crockford.com/base32.html>", "crockford", False)
 mainz32 = main(32, "<https://philzimmermann.com/docs/human-oriented-base-32-encoding.txt>", "z", False)
+main32nano = main(32, "<https://docs.nano.org/integration-guides/the-basics/#account-public-address>", "nano", False)
 
 
 B36 = {'': digits + upper, '[-_]inv(erted)?$': upper + digits}
