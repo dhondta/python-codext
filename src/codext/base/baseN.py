@@ -80,11 +80,11 @@ B32 = {
     r'(?:[-_](ext(ended)?)?)?[-_]hex$': digits + upper[:22],
     r'[-_]?crockford':                  digits + "ABCDEFGHJKMNPQRSTVWXYZ",
     r'[-_]?geohash':                    digits + "bcdefghjkmnpqrstuvwxyz",
-    r'[-_]nano':                        "13456789abcdefghijkmnopqrstuwxyz",
+    r'[-_]?nano':                       "13456789abcdefghijkmnopqrstuwxyz",
 }
 base2n(B32, r"^(?:base[-_]?32(|[-_]inv(?:erted)?|(?:[-_]ext(?:ended)?)?[-_]hex|[-_](?:z|geohash|crockford|nano))|"
        r"(zbase32|geohash|crockford))$", padding_char="=",
-       guess=["base32", "base32-inv", "base32-hex", "base32-geohash", "base32-crockford"])
+       guess=["base32", "base32-inv", "base32-hex", "base32-geohash", "base32-crockford", "base32-nano"])
 main32 = main(32, "RFC 4648")
 main32hex = main(32, "RFC 4648", "hex", False)
 main32geo = main(32, "<https://en.wikipedia.org/wiki/Geohash>", "geohash", False)
